@@ -1,5 +1,5 @@
 ## Matriz CTQ - Critical to Quality
-markdown
+
 | ID | Necesidad del usuario/negocio | CTQ | Métrica | Umbral aceptable | 
 Evidencia | Prioridad | Issue |
 |---|---|---|---|---|---|---|---|
