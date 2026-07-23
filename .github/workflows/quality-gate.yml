@@ -1,29 +1,358 @@
 name: Quality Gate Inicial
+
 on:
-pull_request:
-branches: [ main ]
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
-quality-gate:
-name: quality-gate
-runs-on: ubuntu-latest
-steps:
-- name: Checkout repository
-uses: actions/checkout@v4
-- name: Validate required documentation
-run: |
-test -f README.md
-test -f docs/quality/CTQ.md
-test -f docs/quality/DoD.md
-- name: Check Markdown basic quality
-run: |
-echo "Validando documentación Markdown..."
-grep -q "CTQ" docs/quality/CTQ.md
-grep -q "Definition of Done" docs/quality/DoD.md
-- name: Setup Node.js (Simulación de entorno)
-uses: actions/setup-node@v4
-with:
-node-version: '20'
-- name: Optional project test command
-run: |
-echo "Ejecutando linter y pruebas..."
-echo "Gate inicial completado con éxito."
+  quality-gate:
+    name: quality-gate
+    runs-on: ubuntu-latest
+
+    steps:
+      # ==========================================================
+      # 1. Descargar el contenido del repositorio
+      # ==========================================================
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ==========================================================
+      # 2. Validar existencia de documentación obligatoria
+      # ==========================================================
+      - name: Validate required documentation
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "Validando documentación obligatoria..."
+          echo "=========================================="
+
+          if [ ! -f "README.md" ]; then
+            echo "ERROR: No existe el archivo README.md"
+            exit 1
+          fi
+
+          if [ ! -f "docs/quality/CTQ.md" ]; then
+            echo "ERROR: No existe el archivo docs/quality/CTQ.md"
+            exit 1
+          fi
+
+          if [ ! -f "docs/quality/DoD.md" ]; then
+            echo "ERROR: No existe el archivo docs/quality/DoD.md"
+            exit 1
+          fi
+
+          echo "README.md encontrado."
+          echo "docs/quality/CTQ.md encontrado."
+          echo "docs/quality/DoD.md encontrado."
+          echo "Validación de archivos completada correctamente."
+
+      # ==========================================================
+      # 3. Validar contenido mínimo de los documentos
+      # ==========================================================
+      - name: Check Markdown basic quality
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "Validando contenido de los documentos..."
+          echo "=========================================="
+
+          if ! grep -qi "CTQ" "docs/quality/CTQ.md"; then
+            echo "ERROR: CTQ.md no contiene el término CTQ."
+            exit 1
+          fi
+
+          if ! grep -qi "Definition of Done" "docs/quality/DoD.md"; then
+            echo "ERROR: DoD.md no contiene la frase Definition of Done."
+            exit 1
+          fi
+
+          if [ ! -s "README.md" ]; then
+            echo "ERROR: README.md está vacío."
+            exit 1
+          fi
+
+          echo "CTQ.md contiene la información requerida."
+          echo "DoD.md contiene la información requerida."
+          echo "README.md contiene información."
+          echo "Validación Markdown completada correctamente."
+
+      # ==========================================================
+      # 4. Validar que el PR esté relacionado con un issue o CTQ
+      # ==========================================================
+      - name: Validate Pull Request traceability
+        shell: bash
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          echo "=========================================="
+          echo "Validando trazabilidad del Pull Request..."
+          echo "=========================================="
+
+          PR_INFORMATION="$PR_TITLE $PR_BODY"
+
+          echo "Buscando referencia a un issue o CTQ..."
+
+          if echo "$PR_INFORMATION" | grep -Eqi \
+            '(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+|#[0-9]+|CTQ-[0-9]+'; then
+
+            echo "El Pull Request contiene una referencia válida."
+            echo "Validación de trazabilidad completada."
+          else
+            echo "ERROR: El Pull Request no está asociado a un issue o CTQ."
+            echo ""
+            echo "Agrega en la descripción del Pull Request alguno de estos ejemplos:"
+            echo "Closes #1"
+            echo "Relacionado con #1"
+            echo "CTQ-01"
+            exit 1
+          fi
+
+      # ==========================================================
+      # 5. Detectar el tipo de proyecto
+      # ==========================================================
+      - name: Detect project stack
+        id: detect-stack
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "Detectando tecnología del proyecto..."
+          echo "=========================================="
+
+          if [ -f "package.json" ]; then
+            echo "node=true" >> "$GITHUB_OUTPUT"
+            echo "Proyecto Node.js detectado."
+          else
+            echo "node=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -f "requirements.txt" ] || \
+             [ -f "pyproject.toml" ] || \
+             [ -f "setup.py" ]; then
+
+            echo "python=true" >> "$GITHUB_OUTPUT"
+            echo "Proyecto Python detectado."
+          else
+            echo "python=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ ! -f "package.json" ] && \
+             [ ! -f "requirements.txt" ] && \
+             [ ! -f "pyproject.toml" ] && \
+             [ ! -f "setup.py" ]; then
+
+            echo "No se detectó un proyecto Node.js o Python."
+            echo "Se realizará una validación técnica general."
+          fi
+
+      # ==========================================================
+      # 6. Validaciones para proyectos Node.js
+      # ==========================================================
+      - name: Setup Node.js
+        if: steps.detect-stack.outputs.node == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Validate Node.js lock file
+        if: steps.detect-stack.outputs.node == 'true'
+        shell: bash
+        run: |
+          echo "Validando archivos de Node.js..."
+
+          if [ ! -f "package-lock.json" ]; then
+            echo "ERROR: El proyecto contiene package.json, pero no package-lock.json."
+            echo "Ejecuta npm install y sube el package-lock.json."
+            exit 1
+          fi
+
+          echo "package-lock.json encontrado."
+
+      - name: Install Node.js dependencies
+        if: steps.detect-stack.outputs.node == 'true'
+        run: npm ci
+
+      - name: Run Node.js linter
+        if: steps.detect-stack.outputs.node == 'true'
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "Ejecutando linter de Node.js..."
+          echo "=========================================="
+
+          if npm run | grep -qE '^[[:space:]]+lint'; then
+            npm run lint
+          else
+            echo "ADVERTENCIA: No existe un script lint en package.json."
+            echo "Se utilizará npm run build como validación alternativa, si existe."
+
+            if npm run | grep -qE '^[[:space:]]+build'; then
+              npm run build
+            else
+              echo "No existe un script build."
+              echo "Se valida package.json como archivo JSON."
+
+              node -e \
+                "JSON.parse(require('fs').readFileSync('package.json', 'utf8')); console.log('package.json válido');"
+            fi
+          fi
+
+      - name: Run Node.js tests
+        if: steps.detect-stack.outputs.node == 'true'
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "Ejecutando pruebas de Node.js..."
+          echo "=========================================="
+
+          if npm run | grep -qE '^[[:space:]]+test'; then
+            npm test
+          else
+            echo "ADVERTENCIA: No existe un script test en package.json."
+            echo "Se aplicó el linter, build o validación de package.json como control técnico equivalente."
+          fi
+
+      # ==========================================================
+      # 7. Validaciones para proyectos Python
+      # ==========================================================
+      - name: Setup Python
+        if: steps.detect-stack.outputs.python == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python quality tools
+        if: steps.detect-stack.outputs.python == 'true'
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "Instalando herramientas de calidad..."
+          echo "=========================================="
+
+          python -m pip install --upgrade pip
+          python -m pip install pytest flake8
+
+          if [ -f "requirements.txt" ]; then
+            echo "Instalando dependencias desde requirements.txt..."
+            python -m pip install -r requirements.txt
+          elif [ -f "pyproject.toml" ]; then
+            echo "pyproject.toml detectado."
+
+            if grep -q "\[project\]" pyproject.toml; then
+              python -m pip install .
+            else
+              echo "No se instalará el proyecto automáticamente."
+            fi
+          elif [ -f "setup.py" ]; then
+            echo "Instalando proyecto desde setup.py..."
+            python -m pip install .
+          fi
+
+      - name: Run Python syntax validation
+        if: steps.detect-stack.outputs.python == 'true'
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "Validando sintaxis de Python..."
+          echo "=========================================="
+
+          python -m compileall \
+            -q \
+            -x '(^|/)(\.git|\.venv|venv|node_modules)/' \
+            .
+
+          echo "Validación de sintaxis completada."
+
+      - name: Run Python linter
+        if: steps.detect-stack.outputs.python == 'true'
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "Ejecutando Flake8..."
+          echo "=========================================="
+
+          flake8 . \
+            --count \
+            --select=E9,F63,F7,F82 \
+            --exclude=.git,.venv,venv,node_modules,__pycache__ \
+            --show-source \
+            --statistics
+
+          echo "Linter de Python completado correctamente."
+
+      - name: Run Python tests
+        if: steps.detect-stack.outputs.python == 'true'
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "Buscando pruebas de Python..."
+          echo "=========================================="
+
+          if [ -d "tests" ] || \
+             find . -type f \( -name "test_*.py" -o -name "*_test.py" \) \
+             -not -path "./.git/*" \
+             -not -path "./.venv/*" \
+             -not -path "./venv/*" | grep -q .; then
+
+            echo "Pruebas encontradas. Ejecutando pytest..."
+            pytest -v
+          else
+            echo "ADVERTENCIA: No se encontraron pruebas unitarias."
+            echo "Se utilizó compileall y Flake8 como validación técnica equivalente."
+          fi
+
+      # ==========================================================
+      # 8. Validación general para otros tipos de proyecto
+      # ==========================================================
+      - name: Run generic technical validation
+        if: |
+          steps.detect-stack.outputs.node != 'true' &&
+          steps.detect-stack.outputs.python != 'true'
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "Ejecutando validación técnica general..."
+          echo "=========================================="
+
+          EMPTY_FILES=$(find . \
+            -type f \
+            -not -path "./.git/*" \
+            -not -path "./node_modules/*" \
+            -empty)
+
+          if [ -n "$EMPTY_FILES" ]; then
+            echo "ADVERTENCIA: Se encontraron archivos vacíos:"
+            echo "$EMPTY_FILES"
+          else
+            echo "No se encontraron archivos vacíos."
+          fi
+
+          echo "Validación técnica general completada."
+          echo "Para fortalecer el gate, agregue el comando de prueba correspondiente al stack."
+
+      # ==========================================================
+      # 9. Mostrar resumen final
+      # ==========================================================
+      - name: Quality Gate summary
+        shell: bash
+        run: |
+          echo "=========================================="
+          echo "QUALITY GATE COMPLETADO"
+          echo "=========================================="
+          echo "Documentación obligatoria: APROBADA"
+          echo "Calidad básica Markdown: APROBADA"
+          echo "Trazabilidad del Pull Request: APROBADA"
+          echo "Validación técnica: APROBADA"
+          echo "Resultado final: QUALITY GATE EXITOSO"
